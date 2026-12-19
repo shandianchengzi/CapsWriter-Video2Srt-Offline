@@ -1,25 +1,39 @@
-"""Server-mode recognizer: this process is only a CapsWriter WebSocket client.
+"""Server-only recognizer: this process is only a CapsWriter WebSocket client.
 
-The model lives in a separately started CapsWriter Server (start_server.exe);
+The model lives in a separately started CapsWriter Server (start_server.exe).
 Lite sends each utterance as one AudioMessage and waits for the final
-RecognitionMessage. Interface matches recognizer.FullRecognizer.transcribe.
+RecognitionMessage. If connecting fails and a model folder containing
+start_server.exe is configured, the server is started automatically and the
+connection is retried while the model loads (~60s).
 """
 from __future__ import annotations
 
 import base64
 import json
+import subprocess
+import sys
 import threading
 import time
 import uuid
+from pathlib import Path
 
 import numpy as np
 
+ERROR_MESSAGE = "请检查websocket地址端口是否正确或模型文件夹"
+
 
 class WsRecognizer:
-    def __init__(self, ws_url="ws://127.0.0.1:6016", timeout=120, connect=None):
+    def __init__(self, ws_url="ws://127.0.0.1:6016", model_dir="", timeout=120,
+                 connect=None, popen=None, wait_timeout=90, poll_interval=2,
+                 sleep=time.sleep):
         self.ws_url = ws_url
+        self.model_dir = model_dir or ""
         self.timeout = timeout
         self._connect = connect  # injectable for tests
+        self._popen = popen or subprocess.Popen
+        self.wait_timeout = wait_timeout
+        self.poll_interval = poll_interval
+        self._sleep = sleep
         self._lock = threading.Lock()
 
     def _open(self):
@@ -28,11 +42,43 @@ class WsRecognizer:
         from websockets.sync.client import connect
         return connect(self.ws_url, open_timeout=10, max_size=None)
 
+    def _start_server_and_wait(self):
+        """Start start_server.exe in the model folder; poll until connectable."""
+        folder = (self.model_dir or "").strip()
+        exe = Path(folder) / "start_server.exe" if folder else None
+        if exe is None or not exe.is_file():
+            raise ConnectionError(ERROR_MESSAGE)
+        kwargs = {"cwd": folder}
+        if sys.platform == "win32":
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        try:
+            self._popen([str(exe)], **kwargs)
+        except OSError as exc:
+            raise ConnectionError(ERROR_MESSAGE) from exc
+        deadline = time.monotonic() + self.wait_timeout
+        while True:
+            try:
+                return self._open()
+            except Exception:
+                if time.monotonic() >= deadline:
+                    raise ConnectionError(ERROR_MESSAGE)
+                self._sleep(self.poll_interval)
+
+    def _connect_with_autostart(self):
+        try:
+            return self._open()
+        except Exception:
+            return self._start_server_and_wait()
+
     def transcribe(self, audio, settings=None):
         samples = np.asarray(audio, dtype=np.float32).reshape(-1)
         if samples.size < 4800:
             return ""
         settings = settings or {}
+        if settings.get("ws_url"):
+            self.ws_url = settings["ws_url"]
+        if "model_dir" in settings:
+            self.model_dir = settings["model_dir"] or ""
         task_id = str(uuid.uuid1())
         now = time.time()
         message = {
@@ -48,13 +94,7 @@ class WsRecognizer:
             ).decode(),
         }
         with self._lock:
-            try:
-                ws = self._open()
-            except Exception as exc:
-                raise ConnectionError(
-                    f"无法连接 CapsWriter Server（{self.ws_url}）：{exc}。"
-                    "请确认 Server 已启动（start_server.exe），或在设置中改回本地模式。"
-                ) from exc
+            ws = self._connect_with_autostart()
             try:
                 ws.send(json.dumps(message))
                 deadline = time.monotonic() + self.timeout

@@ -1,4 +1,4 @@
-"""Windows tray voice input using the ORIGINAL full-size CapsWriter models."""
+"""Windows tray voice input: Lite client of a CapsWriter Server."""
 from __future__ import annotations
 
 import ctypes
@@ -25,10 +25,9 @@ from learning import EditObserver, control_text, focused_control, replace_hotwor
 from legacy_hotwords import HotwordEngine, FILES as HOT_FILES, read_file, write_files, import_legacy
 from key_bindings import KeyBinding, parse_shortcut
 from record_store import save_record
-from model_store import APP_HOME, MODEL_ROOT, install_original, is_ready, locate_model
+from model_store import APP_HOME
 from preferences import load_settings, parse_mappings, save_settings, validate_settings
 from quicker_bridge import ACTION_ID, connect_quicker
-from recognizer import FullRecognizer
 from ws_recognizer import WsRecognizer
 
 APP_TITLE = "CapsWriter Lite"
@@ -89,8 +88,6 @@ class VoiceApp:
         self.hotwords = HotwordEngine()
         self.hotwords.refresh(self.settings)
         self.model = None
-        self.loading = False
-        self.downloading = False
         self.enabled = True
         self.running = True
         self.status = "正在启动…"
@@ -136,20 +133,10 @@ class VoiceApp:
             self.key_binding.bind(self.settings["shortcut"], self.settings["suppress"])
         except Exception as exc:
             self._emit("error", f"无法注册语音快捷键：{exc}")
-        if self.settings.get("recognize_mode") == "server":
-            self.model = WsRecognizer(self.settings["ws_url"])
-            self._set_status(f"Server 模式：连接 {self.settings['ws_url']}，不加载本地模型")
-            self._open_microphone()
-            existing = None
-        else:
-            existing = locate_model(self.settings.get("model_dir", ""))
-        if existing:
-            self.settings["model_dir"] = str(existing)
-            save_settings(self.settings)
-            self._begin_load(existing)
-        elif self.settings.get("recognize_mode") != "server":
-            self._emit("status", "尚未安装模型，请在设置中选择或下载原版大模型")
-            self.root.after(450, self.show_settings)
+        self.model = WsRecognizer(self.settings["ws_url"],
+                                  self.settings.get("model_dir", ""))
+        self._set_status(f"连接 CapsWriter Server：{self.settings['ws_url']}")
+        self._open_microphone()
 
     def _emit(self, kind, payload):
         self.events.put((kind, payload))
@@ -157,30 +144,6 @@ class VoiceApp:
     def _set_status(self, msg):
         self._emit("status", msg)
         logging.info(msg)
-
-    def _begin_load(self, directory):
-        if self.loading or self.model is not None:
-            return
-        if not is_ready(directory):
-            self._emit("error", "缺少 Paraformer 或 CT-Transformer 文件，模型目录不完整")
-            return
-        self.loading = True
-        threading.Thread(target=self._load_worker, args=(directory,),
-                         daemon=True, name="model-load").start()
-
-    def _load_worker(self, directory):
-        try:
-            model = FullRecognizer(directory, self._set_status,
-                                   num_threads=self.settings["num_threads"])
-            with self.model_lock:
-                self.model = model
-                self.loaded_threads = self.settings["num_threads"]
-            self._emit("ready", None)
-        except Exception as exc:
-            logging.exception("Failed to initialize models")
-            self._emit("error", f"加载原版模型失败：{exc}")
-        finally:
-            self.loading = False
 
     def _open_microphone(self):
         if self.audio_stream:
@@ -389,54 +352,11 @@ class VoiceApp:
         if new and new.strip() and old != new:
             self._offer_correction(old.strip(), new.strip())
 
-    def _download_model(self):
-        if self.downloading or self.loading or self.model is not None:
-            return
-        if not messagebox.askyesno("下载原版模型",
-                                   "将从本仓库 Release 下载原版约 1.18 GB 的模型包。"
-                                   "\n下载完成后解压并保存在本机，只需要下载一次。"
-                                   "\n\n确定开始吗？", parent=self.window or self.root):
-            return
-        self.downloading = True
-
-        def worker():
-            try:
-                directory = install_original(self._set_status)
-                self._emit("installed", str(directory))
-            except Exception as exc:
-                logging.exception("Failed to install original models")
-                self._emit("error", f"模型安装失败：{exc}")
-            finally:
-                self.downloading = False
-
-        threading.Thread(target=worker, daemon=True, name="model-download").start()
-
     def _choose_model(self):
-        directory = filedialog.askdirectory(parent=self.window, title="选择已有 models 文件夹")
-        if not directory:
-            return
-        if not is_ready(directory):
-            messagebox.showerror(APP_TITLE, "所选目录未包含完整的原版语音与标点模型",
-                                 parent=self.window)
-            return
-        from model_store import normalize_model_path
-        directory = str(normalize_model_path(directory))
-        self.settings["model_dir"] = directory
-        save_settings(self.settings)
-        # A legacy installation stores hot-*.txt beside its models/ folder.
-        legacy = Path(directory).parent
-        if any((legacy / name).is_file() for name in HOT_FILES):
-            try:
-                counts = import_legacy(legacy)
-                self.hotwords.refresh(self.settings)
-                if hasattr(self, "dict_texts"):
-                    for name, widget in self.dict_texts.items():
-                        widget.delete("1.0", "end")
-                        widget.insert("1.0", read_file(name))
-                self._set_status("已自动合并旧版热词：" + str(counts))
-            except Exception:
-                logging.exception("Automatic legacy hotword import failed")
-        self._begin_load(directory)
+        directory = filedialog.askdirectory(
+            parent=self.window, title="选择模型文件夹（内含 start_server.exe，可留空）")
+        if directory:
+            self.option_vars["model_dir"].set(directory)
 
     def _import_legacy_ui(self):
         directory = filedialog.askdirectory(parent=self.window, title="选择旧版 CapsWriter 程序根目录（有 hot-zh.txt 等）")
@@ -479,7 +399,7 @@ class VoiceApp:
 
             for key in ("shortcut", "record_dir", "trailing_mode", "trash_punc",
                         "ending_symbol", "client_addr", "server_addr",
-                        "recognize_mode", "ws_url"):
+                        "ws_url", "model_dir"):
                 new[key] = self.option_vars[key].get().strip()
             for key in ("hold_mode", "suppress", "restore_key", "paste", "save_audio",
                         "save_text", "format_num", "format_punc", "format_spell",
@@ -511,22 +431,10 @@ class VoiceApp:
             self.hotwords.refresh(new)
             save_settings(new)
             set_run_at_login(new["run_at_login"])
-            # Recognition mode switches immediately, no restart needed.
-            if new["recognize_mode"] == "server":
-                self.model = WsRecognizer(new["ws_url"])
-                self._open_microphone()
-                self._set_status(f"Server 模式已生效：{new['ws_url']}")
-            elif isinstance(self.model, WsRecognizer):
-                self.model = None
-                existing = locate_model(new.get("model_dir", ""))
-                if existing:
-                    self._begin_load(existing)
-                else:
-                    self._emit("status", "本地模式：尚未安装模型，请选择或下载原版大模型")
-            needs_restart = new["num_threads"] != getattr(self, "loaded_threads", self.settings["num_threads"])
+            # Server address / model folder take effect immediately.
+            self.model = WsRecognizer(new["ws_url"], new.get("model_dir", ""))
+            self._open_microphone()
             info = "所有输入设置与热词已保存并生效。"
-            if needs_restart:
-                info += "\\n模型推理线程数将在下一次启动软件后生效，其余设置立即生效。"
             self._set_status("设置和词库已保存")
             messagebox.showinfo(APP_TITLE, info, parent=self.window)
         except (ValueError, OSError, re.error, RuntimeError) as exc:
@@ -589,20 +497,20 @@ class VoiceApp:
             field.pack(side="left", fill="x", expand=True)
             return field
 
-        basic = page("模型与启动")
-        ttk.Label(basic, text="保持原版 Paraformer + CT-Transformer 大模型；后台加载后常驻内存，"
-                  "关闭设置不会卸载模型。", wraplength=690).pack(anchor="w", pady=(3, 13))
+        basic = page("Server 与启动")
+        ttk.Label(basic, text="本程序只做 Client，模型由 CapsWriter Server 加载。"
+                  "使用前配置 WebSocket 地址与模型文件夹位置（可为空）；"
+                  "连接失败时会自动在该文件夹内启动 start_server.exe 并等待连接。",
+                  wraplength=690).pack(anchor="w", pady=(3, 13))
         self.status_var = tk.StringVar(value=self.status)
         ttk.Label(basic, textvariable=self.status_var, wraplength=690).pack(anchor="w", pady=(0, 14))
-        ttk.Label(basic, text="现有大模型目录：").pack(anchor="w")
-        self.model_path_var = tk.StringVar(value=self.settings.get("model_dir") or "未选择")
-        ttk.Entry(basic, textvariable=self.model_path_var, state="readonly").pack(fill="x", pady=6)
+        edit(basic, "WebSocket 地址", "ws_url", width=40)
+        edit(basic, "模型文件夹（可为空）", "model_dir", width=40)
         tool_row = ttk.Frame(basic)
         tool_row.pack(fill="x", pady=(3, 12))
-        ttk.Button(tool_row, text="选择现有模型", command=self._choose_model).pack(side="left", padx=(0, 9))
-        ttk.Button(tool_row, text="下载原版大模型", command=self._download_model).pack(side="left")
+        ttk.Button(tool_row, text="选择模型文件夹", command=self._choose_model).pack(side="left")
         self.autostart_var = tk.BooleanVar(value=self.settings["run_at_login"])
-        ttk.Checkbutton(basic, text="Windows 登录时自动启动并在后台预加载模型",
+        ttk.Checkbutton(basic, text="Windows 登录时自动启动",
                         variable=self.autostart_var).pack(anchor="w", pady=6)
         self.edit_enabled_var = tk.BooleanVar(value=self.settings["track_edits"])
         ttk.Checkbutton(basic, text="修改上次语音输入时询问是否记为热词（需要编辑器支持）",
@@ -740,18 +648,6 @@ class VoiceApp:
             f"{k} = {v}" for k, v in self.settings["quicker_actions"].items()))
 
         advanced = page("高级/旧版")
-        ttk.Label(advanced, text="识别模式：local = 本进程加载本地大模型；"
-                  "server = 本程序只做 Client，音频发给单独启动的 CapsWriter Server"
-                  "（start_server.exe）识别，模型只在 Server 端加载一份，可与 "
-                  "loopback-scribe 等其他 Client 共用。保存后立即切换，无需重启。",
-                  wraplength=690).pack(anchor="w", pady=(3, 8))
-        line = ttk.Frame(advanced)
-        line.pack(fill="x", pady=4)
-        ttk.Label(line, text="识别模式", width=23).pack(side="left")
-        ttk.Combobox(line, state="readonly", values=("local", "server"),
-                     textvariable=self.option_vars["recognize_mode"],
-                     width=20).pack(side="left")
-        edit(advanced, "Server WebSocket 地址", "ws_url", width=40)
         ttk.Label(advanced, text="以下参数延续旧版 config.py。听写分段对当前程序即时生效；"
                   "旧版客户端/服务端的网络地址与文件字幕转录参数由兼容配置读取，"
                   "旧程序需重新启动才能更新。", wraplength=690).pack(anchor="w", pady=(10, 12))
@@ -765,7 +661,7 @@ class VoiceApp:
         edit(advanced, "旧版服务监听地址", "server_addr")
         edit(advanced, "旧版服务监听端口", "server_port")
         ttk.Label(advanced, text="“旧版”网络选项不会改变当前托盘程序的监听地址；"
-                  "Server 模式请用上面的 WebSocket 地址填写完整连接地址。",
+                  "Server 连接地址在「Server 与启动」页填写。",
                   foreground="#555", wraplength=690).pack(anchor="w", pady=(14, 4))
 
         footer = ttk.Frame(win)
@@ -794,12 +690,6 @@ class VoiceApp:
                     self.status_var.set(value)
             elif kind == "ready":
                 self._open_microphone()
-            elif kind == "installed":
-                self.settings["model_dir"] = value
-                save_settings(self.settings)
-                if hasattr(self, "model_path_var"):
-                    self.model_path_var.set(value)
-                self._begin_load(value)
             elif kind == "recognized":
                 self._recognized(*value)
             elif kind == "settings":

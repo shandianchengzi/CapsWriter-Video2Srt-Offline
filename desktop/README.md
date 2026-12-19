@@ -1,16 +1,15 @@
-# CapsWriter Lite — Windows 原版大模型托盘语音输入
+# CapsWriter Lite — Windows 托盘语音输入（Server Client）
 
 此程序是仓库现有 CapsWriter 的新增桌面入口，保留原来的音视频转字幕功能和源码，不更换原版的语音或标点模型。
 
-## 模型和启动策略
+## Server 与启动策略
 
-原版模型保持不变：
-- Paraformer：paraformer-offline-zh/model.int8.onnx
-- CT-Transformer：punc_ct-transformer_cn-en/
+本程序只做 Client，不加载本地模型；模型由单独的 CapsWriter Server（`start_server.exe`）加载一份，可与 loopback-scribe 等其他 Client 共用。使用前在设置「Server 与启动」页配置：
 
-第一次运行，可以在「语音与模型」选择已有 models 目录，也可以从本仓库 [Release 1](https://github.com/shandianchengzi/CapsWriter-Video2Srt-Offline/releases/tag/1) 下载原版 models.zip（约 1.18 GB）。模型在 %LOCALAPPDATA%\\CapsWriterLite\\models 保存；断点续传，使用 Release 文件的 SHA256 校验，下载后解压并自动删除重复的 ZIP。更新应用程序不会重新下载模型。
+- **WebSocket 地址**：默认 `ws://127.0.0.1:6016`，也可填局域网其他机器的 Server。
+- **模型文件夹位置**：`start_server.exe` 所在文件夹，可为空。
 
-启动时后台初始化 Paraformer 和 CT-Transformer，**只初始化一次，并保持常驻内存**。关闭设置窗口不会结束程序；托盘「完全退出」才释放模型。Windows 重启后仍然需要初始化一次；ONNX Runtime 推理会话不能简单序列化到磁盘实现零耗时重启。可设置当前用户的开机自启动，由系统登录时后台预加载，日常按键直接使用。
+连接失败时，若已配置模型文件夹且其中有 `start_server.exe`，程序会自动在该文件夹内启动它（隐藏窗口），轮询等待模型加载（约 60 秒，最多等 90 秒）后重试连接。若未配置文件夹位置、或文件夹内找不到 `start_server.exe`，提示错误：「请检查websocket地址端口是否正确或模型文件夹」。
 
 ## 下载及安装
 
@@ -23,8 +22,8 @@ Windows 10/11 x64 用户请到 [v0.3.2 Release](https://github.com/shandiancheng
 ## 操作说明
 
 1. 下载 v0.3.2 Release 的 `CapsWriter-Lite-0.3.2-x64-Setup.exe` 并直接运行安装。
-2. 首次运行配置模型目录，等待托盘提示「已就绪」。
-3. 按住 CapsLock 说话，松开后识别并输入到当前程序。原版大模型常驻，关闭/再次打开设置不重复加载。
+2. 首次运行在「Server 与启动」页配置 WebSocket 地址与模型文件夹位置（可为空）。
+3. 按住 CapsLock 说话，松开后音频发给 Server 识别并输入到当前程序。
 4. 系统托盘菜单可打开设置、暂停输入、手工纠正上一次识别、打开日志、完全退出。
 5. 可在「热词与记忆」设置「安格 = angr」等替换规则，保存后立即生效。
 6. 若输入文字之后在**支持 UI Automation 的标准文本框**中修改了本次插入内容，程序尝试识别该处单次纠错，并询问是否保存热词。不会自动保存未经确认的修改。部分富文本编辑器和权限较高的窗口无法监测，使用托盘「纠正上次识别」手动添加即可。
@@ -39,14 +38,14 @@ Windows 10/11 x64 用户请到 [v0.3.2 Release](https://github.com/shandiancheng
 - **热词词库**：首次启动复制仓库已有的 hot-zh.txt、hot-en.txt、hot-rule.txt、keywords.txt 到 %LOCALAPPDATA%\\CapsWriterLite\\hotwords，**不会覆盖之前保存的本地词库**。可从旧版本的程序根目录再导入这些 txt，按条目合并而不覆盖已保存的同名规则。5 个子页展示中文/英文/规则/日记关键词/纠错记忆。pinyin 多音字及声调匹配也可切换。
 - **Quicker**：GUI 中可设置端口、密码、命令；旧 hot-rule.txt 中带 UUID 的原 Quicker 动作也会保留，但仅当“启用 Quicker”开启时调用。
 - **高级**：听写长度与重叠秒数即时生效；模型推理线程调整需要下次重启；旧版网络客户端/服务端配置映射到原版 config.py 的对应参数，旧版程序重新启动才生效。
-- **识别模式（本地 / Server）**：默认 `local`，本进程加载本地大模型。切到 `server` 后本程序只做 Client：不加载本地模型，录音音频按 CapsWriter 协议发给单独启动的 CapsWriter Server（`start_server.exe`），在设置里填写完整 WebSocket 地址（默认 `ws://127.0.0.1:6016`，也可填局域网其他机器）。模型只在 Server 端加载一份，可与 loopback-scribe 等其他 Client 共用。保存后立即切换、无需重启；Server 未启动时识别会报错提示先启动 Server。
+- **Server 连接**：在「Server 与启动」页填写 WebSocket 地址（默认 `ws://127.0.0.1:6016`）与模型文件夹位置（可为空），保存后立即生效。连接失败时自动在模型文件夹内启动 `start_server.exe` 并等待连接；无文件夹或无 exe 时提示「请检查websocket地址端口是否正确或模型文件夹」。
 
 默认用户词库与模型分开放在用户数据目录，**安装、自动升级不会删除已有热词、个人纠错、Quicker 设置和已经保存的录音/日记**。模型仍是原版大模型，并非较小的新模型。
 
 
 ## 使用边界
 
-- 本地模式下语音和识别均在本机进行；Server 模式下音频发送到你填写的 WebSocket 地址（默认本机 127.0.0.1），请自行确认该地址可信。两种模式均不默认生成录音文件。
+- 音频发送到你填写的 WebSocket 地址（默认本机 127.0.0.1）由 Server 识别，请自行确认该地址可信。不默认生成录音文件。
 - 该版本是说完再识别的离线输入工具；超过 20 秒的录音按块识别，可能出现分段边界重复或语义不连贯。
 - 系统级 CapsLock Hook 会抑制原按键事件；如需实际切换大写锁定，可暂时退出软件。部分管理员权限窗口、系统安全桌面无法输入。
 - 识别后若焦点切换，不会错误地输入到新窗口，而是将结果复制到剪贴板。
