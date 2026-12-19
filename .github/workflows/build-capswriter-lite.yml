@@ -47,7 +47,7 @@ jobs:
       - name: Test Python source and logic
         run: |
           python -m compileall -q desktop
-          $env:PYTHONPATH = "desktop"
+          $env:PYTHONPATH = "desktop;."
           python -m unittest discover -s desktop/tests -v
           if ($LASTEXITCODE -ne 0) { throw "Python tests failed" }
 
