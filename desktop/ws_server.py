@@ -94,12 +94,15 @@ class BuiltinWsServer:
                     pass
 
     async def _serve(self):
-        from websockets.asyncio.server import serve
+        try:
+            from websockets.asyncio.server import serve
+        except ModuleNotFoundError:  # websockets 12 (requirements pin)
+            from websockets.server import serve
         self._server = await serve(self._handle, self.host, self.port,
                                    max_size=None)
         logging.info("内置 CapsWriter Server 已监听 %s", self.ws_url)
 
-    async def _handle(self, websocket):
+    async def _handle(self, websocket, path=None):
         chunks = b""
         async for raw in websocket:
             try:
