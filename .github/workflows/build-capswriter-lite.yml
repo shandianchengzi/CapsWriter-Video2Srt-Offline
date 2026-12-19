@@ -39,6 +39,12 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Read app version
+        run: |
+          $version = node -p "require('./package.json').version"
+          "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Output "App version: $version"
+
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
@@ -103,10 +109,10 @@ jobs:
           Write-Output "Blockmap: $((Get-Item $blockmap).Length) bytes"
           Get-Content release-dist/latest.yml
 
-      - name: Verify v0.3.1 to v0.3.2 differential reconstruction
+      - name: Verify previous release differential reconstruction
         run: |
           $version = node -p "require('./package.json').version"
-          $old = "https://github.com/shandianchengzi/CapsWriter-Video2Srt-Offline/releases/download/v0.3.1/CapsWriter-Lite-0.3.1-x64-Setup.exe"
+          $old = "https://github.com/shandianchengzi/CapsWriter-Video2Srt-Offline/releases/download/v0.3.2/CapsWriter-Lite-0.3.2-x64-Setup.exe"
           $previous = Join-Path $env:RUNNER_TEMP 'capswriter-previous.exe'
           $map = Join-Path $env:RUNNER_TEMP 'capswriter-previous.blockmap'
           Invoke-WebRequest $old -OutFile $previous
@@ -139,7 +145,7 @@ jobs:
       - name: Upload Windows build and blockmap
         uses: actions/upload-artifact@v4
         with:
-          name: CapsWriter-Lite-Setup-v0.3.2
+          name: CapsWriter-Lite-Setup-v${{ env.APP_VERSION }}
           path: |
             release-dist/*-Setup.exe
             release-dist/*.blockmap
@@ -151,9 +157,9 @@ jobs:
         if: github.ref == 'refs/heads/master'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.3.2
+          tag_name: v${{ env.APP_VERSION }}
           target_commitish: master
-          name: CapsWriter Lite v0.3.2 - Windows Installer and Differential Update
+          name: CapsWriter Lite v${{ env.APP_VERSION }} - Windows Installer and Differential Update
           prerelease: false
           make_latest: true
           files: |
@@ -164,6 +170,6 @@ jobs:
           body: |
             Windows EXE 安装版，支持 NSIS 安装、托盘常驻、GitHub 自动更新和 blockmap 差分下载。
             继续使用原版 Paraformer + CT-Transformer 大模型（不内置模型；下载一次后永久保留）。
-            新增 UI 快捷键、录音/文字保存、旧版词库管理，使用 v0.3.1 -> v0.3.2 差分验证。\n            首次从旧 v0.2.0 ZIP 版升级必须完整安装；后续安装版间可差分更新，
+            内置 WebSocket Server：配置模型目录后自行启动服务，语音输入与 loopback-scribe 等 Client 可共用同一模型。\n            首次从旧 v0.2.0 ZIP 版升级必须完整安装；后续安装版间可差分更新，
             差分不可用时回退完整包，并支持断点续传。
             模型、热词、Quicker 设置存放于 %LOCALAPPDATA%\CapsWriterLite，与安装目录分离。
