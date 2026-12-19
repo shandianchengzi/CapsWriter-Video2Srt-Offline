@@ -1,15 +1,15 @@
-# CapsWriter Lite — Windows 托盘语音输入（Server Client）
+# CapsWriter Lite — Windows 托盘语音输入（内置 Server + Client）
 
 此程序是仓库现有 CapsWriter 的新增桌面入口，保留原来的音视频转字幕功能和源码，不更换原版的语音或标点模型。
 
 ## Server 与启动策略
 
-本程序只做 Client，不加载本地模型；模型由单独的 CapsWriter Server（`start_server.exe`）加载一份，可与 loopback-scribe 等其他 Client 共用。使用前在设置「Server 与启动」页配置：
+本程序只做 Client；`start_server.exe` 功能简单、已直接内置——下载的模型不自带该 exe，只要有模型目录，连接失败时 Lite 会自行用该模型在本机启动内置 WebSocket Server（同进程后台线程，模型只加载一份，loopback-scribe 等其他 Client 也可共用）。使用前在设置「Server 与启动」页配置：
 
 - **WebSocket 地址**：默认 `ws://127.0.0.1:6016`，也可填局域网其他机器的 Server。
-- **模型文件夹位置**：`start_server.exe` 所在文件夹，可为空。
+- **模型文件夹位置**：含 `paraformer-offline-zh` 的模型目录，可为空；没有模型可点「下载原版大模型」，下载后自动填入。
 
-连接失败时，若已配置模型文件夹且其中有 `start_server.exe`，程序会自动在该文件夹内启动它（隐藏窗口），轮询等待模型加载（约 60 秒，最多等 90 秒）后重试连接。若未配置文件夹位置、或文件夹内找不到 `start_server.exe`，提示错误：「请检查websocket地址端口是否正确或模型文件夹」。
+连接失败时，若已配置有效模型文件夹，程序自动启动内置 Server，轮询等待模型加载（约 60 秒，最多等 90 秒）后重试连接。若未配置模型文件夹、或目录无效，提示错误：「请检查websocket地址端口是否正确或模型文件夹」。
 
 ## 下载及安装
 
@@ -38,7 +38,7 @@ Windows 10/11 x64 用户请到 [v0.3.2 Release](https://github.com/shandiancheng
 - **热词词库**：首次启动复制仓库已有的 hot-zh.txt、hot-en.txt、hot-rule.txt、keywords.txt 到 %LOCALAPPDATA%\\CapsWriterLite\\hotwords，**不会覆盖之前保存的本地词库**。可从旧版本的程序根目录再导入这些 txt，按条目合并而不覆盖已保存的同名规则。5 个子页展示中文/英文/规则/日记关键词/纠错记忆。pinyin 多音字及声调匹配也可切换。
 - **Quicker**：GUI 中可设置端口、密码、命令；旧 hot-rule.txt 中带 UUID 的原 Quicker 动作也会保留，但仅当“启用 Quicker”开启时调用。
 - **高级**：听写长度与重叠秒数即时生效；模型推理线程调整需要下次重启；旧版网络客户端/服务端配置映射到原版 config.py 的对应参数，旧版程序重新启动才生效。
-- **Server 连接**：在「Server 与启动」页填写 WebSocket 地址（默认 `ws://127.0.0.1:6016`）与模型文件夹位置（可为空），保存后立即生效。连接失败时自动在模型文件夹内启动 `start_server.exe` 并等待连接；无文件夹或无 exe 时提示「请检查websocket地址端口是否正确或模型文件夹」。
+- **Server 连接**：在「Server 与启动」页填写 WebSocket 地址（默认 `ws://127.0.0.1:6016`）与模型文件夹位置（可为空），保存后立即生效；没有模型可下载原版大模型，下载后自动填入目录。连接失败时只要有有效模型目录，内置 Server 自行启动 WebSocket 服务并等待连接；无模型目录或目录无效时提示「请检查websocket地址端口是否正确或模型文件夹」。
 
 默认用户词库与模型分开放在用户数据目录，**安装、自动升级不会删除已有热词、个人纠错、Quicker 设置和已经保存的录音/日记**。模型仍是原版大模型，并非较小的新模型。
 

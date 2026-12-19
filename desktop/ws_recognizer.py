@@ -1,36 +1,48 @@
-"""Server-only recognizer: this process is only a CapsWriter WebSocket client.
+"""Server-only recognizer: Lite is a CapsWriter WebSocket client.
 
-The model lives in a separately started CapsWriter Server (start_server.exe).
-Lite sends each utterance as one AudioMessage and waits for the final
-RecognitionMessage. If connecting fails and a model folder containing
-start_server.exe is configured, the server is started automatically and the
-connection is retried while the model loads (~60s).
+If connecting to ws_url fails and a valid model folder is configured, Lite
+starts its built-in WebSocket server (ws_server.BuiltinWsServer, same
+process background thread) with that model and retries while the model
+loads (~60s). The downloadable model does not bundle start_server.exe, so
+no external exe is involved. Without a valid model folder the exact error
+below is raised.
 """
 from __future__ import annotations
 
 import base64
 import json
-import subprocess
-import sys
 import threading
 import time
 import uuid
-from pathlib import Path
 
 import numpy as np
 
 ERROR_MESSAGE = "请检查websocket地址端口是否正确或模型文件夹"
 
+_builtin_lock = threading.Lock()
+_builtin_server = None  # (ws_url, model_dir, server); model loads once
+
+
+def _default_model_validator(model_dir):
+    from model_store import is_ready
+    return bool(model_dir) and is_ready(model_dir)
+
+
+def _default_server_factory(model_dir, ws_url):
+    from ws_server import BuiltinWsServer
+    return BuiltinWsServer(model_dir, ws_url).start()
+
 
 class WsRecognizer:
     def __init__(self, ws_url="ws://127.0.0.1:6016", model_dir="", timeout=120,
-                 connect=None, popen=None, wait_timeout=90, poll_interval=2,
-                 sleep=time.sleep):
+                 connect=None, server_factory=None, model_validator=None,
+                 wait_timeout=90, poll_interval=2, sleep=time.sleep):
         self.ws_url = ws_url
         self.model_dir = model_dir or ""
         self.timeout = timeout
         self._connect = connect  # injectable for tests
-        self._popen = popen or subprocess.Popen
+        self._server_factory = server_factory or _default_server_factory
+        self._model_validator = model_validator or _default_model_validator
         self.wait_timeout = wait_timeout
         self.poll_interval = poll_interval
         self._sleep = sleep
@@ -42,21 +54,23 @@ class WsRecognizer:
         from websockets.sync.client import connect
         return connect(self.ws_url, open_timeout=10, max_size=None)
 
-    def _start_server_and_wait(self):
-        """Start start_server.exe in the model folder; poll until connectable."""
+    def _start_builtin_and_wait(self):
+        """Start the built-in server from model_dir; poll until connectable."""
         folder = (self.model_dir or "").strip()
-        exe = Path(folder) / "start_server.exe" if folder else None
-        if exe is None or not exe.is_file():
+        if not folder or not self._model_validator(folder):
             raise ConnectionError(ERROR_MESSAGE)
-        kwargs = {"cwd": folder}
-        if sys.platform == "win32":
-            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
-        try:
-            self._popen([str(exe)], **kwargs)
-        except OSError as exc:
-            raise ConnectionError(ERROR_MESSAGE) from exc
+        global _builtin_server
+        with _builtin_lock:
+            if (_builtin_server is None or _builtin_server[0] != self.ws_url
+                    or _builtin_server[1] != folder
+                    or getattr(_builtin_server[2], "error", None) is not None):
+                _builtin_server = (self.ws_url, folder,
+                                   self._server_factory(folder, self.ws_url))
+            server = _builtin_server[2]
         deadline = time.monotonic() + self.wait_timeout
         while True:
+            if getattr(server, "error", None) is not None:
+                raise ConnectionError(ERROR_MESSAGE)
             try:
                 return self._open()
             except Exception:
@@ -68,7 +82,7 @@ class WsRecognizer:
         try:
             return self._open()
         except Exception:
-            return self._start_server_and_wait()
+            return self._start_builtin_and_wait()
 
     def transcribe(self, audio, settings=None):
         samples = np.asarray(audio, dtype=np.float32).reshape(-1)

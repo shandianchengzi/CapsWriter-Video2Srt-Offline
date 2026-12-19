@@ -1,13 +1,15 @@
 import base64
 import json
+import socket
 import tempfile
 import unittest
-from pathlib import Path
 
 import numpy as np
 
 from preferences import DEFAULTS, validate_settings
+import ws_recognizer
 from ws_recognizer import ERROR_MESSAGE, WsRecognizer
+from ws_server import BuiltinWsServer
 
 
 class FakeWs:
@@ -30,7 +32,27 @@ class FakeWs:
         self.closed = True
 
 
+class FakeRecognizer:
+    def transcribe(self, audio, settings=None):
+        assert len(audio) == 16000
+        return "内置服务识别。"
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
 class WsRecognizerTest(unittest.TestCase):
+    def setUp(self):
+        ws_recognizer._builtin_server = None
+
+    def tearDown(self):
+        if ws_recognizer._builtin_server:
+            ws_recognizer._builtin_server[2].stop()
+            ws_recognizer._builtin_server = None
+
     def test_defaults(self):
         self.assertNotIn("recognize_mode", DEFAULTS)
         self.assertEqual(DEFAULTS["ws_url"], "ws://127.0.0.1:6016")
@@ -38,7 +60,7 @@ class WsRecognizerTest(unittest.TestCase):
         settings = {**DEFAULTS, "hotwords": {}, "quicker_actions": {}}
         validate_settings(settings)  # empty model_dir is allowed
         settings["ws_url"] = "ws://192.168.1.10:6016"
-        settings["model_dir"] = "D:/CapsWriter"
+        settings["model_dir"] = "D:/CapsWriter/models"
         validate_settings(settings)
         settings["ws_url"] = "http://127.0.0.1:6016"
         with self.assertRaises(ValueError):
@@ -73,35 +95,37 @@ class WsRecognizerTest(unittest.TestCase):
         self.assertEqual(str(ctx.exception), "请检查websocket地址端口是否正确或模型文件夹")
         self.assertEqual(ERROR_MESSAGE, str(ctx.exception))
 
-    def test_folder_without_exe_error(self):
-        with tempfile.TemporaryDirectory() as d:
+    def test_invalid_model_dir_error(self):
+        with tempfile.TemporaryDirectory() as d:  # empty folder, no model
             rec = WsRecognizer(model_dir=d,
                                connect=lambda url: (_ for _ in ()).throw(OSError("refused")),
-                               popen=lambda *a, **k: self.fail("should not start"))
+                               server_factory=lambda *a: self.fail("should not start"))
             with self.assertRaises(ConnectionError) as ctx:
                 rec.transcribe(np.zeros(16000, dtype=np.float32))
             self.assertEqual(str(ctx.exception), ERROR_MESSAGE)
 
-    def test_autostart_server_then_retry_succeeds(self):
+    def test_builtin_server_end_to_end(self):
+        # Nothing listening: WsRecognizer must start the built-in server
+        # (mock FullRecognizer) from model_dir and recognize through it.
+        url = f"ws://127.0.0.1:{free_port()}"
+        started = []
+        def factory(model_dir, ws_url):
+            server = BuiltinWsServer(
+                model_dir, ws_url,
+                recognizer_factory=lambda d: FakeRecognizer()).start()
+            started.append(server)
+            return server
         with tempfile.TemporaryDirectory() as d:
-            (Path(d) / "start_server.exe").write_bytes(b"")
-            fake = FakeWs([json.dumps({"task_id": "SAME", "is_final": True, "text": "好了"})])
-            attempts = {"n": 0}
-            def connect(url):
-                attempts["n"] += 1
-                if attempts["n"] <= 3:  # initial + 2 polls while model loads
-                    raise OSError("refused")
-                return fake
-            started = []
-            rec = WsRecognizer(model_dir=d, connect=connect,
-                               popen=lambda cmd, **kw: started.append((cmd, kw)),
-                               poll_interval=0, sleep=lambda s: None)
+            rec = WsRecognizer(url, model_dir=d, server_factory=factory,
+                               model_validator=lambda folder: True,
+                               poll_interval=0.1)
             text = rec.transcribe(np.zeros(16000, dtype=np.float32))
-            self.assertEqual(text, "好了")
+            self.assertEqual(text, "内置服务识别。")
             self.assertEqual(len(started), 1)
-            cmd, kw = started[0]
-            self.assertEqual(cmd, [str(Path(d) / "start_server.exe")])
-            self.assertEqual(kw["cwd"], d)
+            # Second utterance reuses the same built-in server/model.
+            self.assertEqual(rec.transcribe(np.zeros(16000, dtype=np.float32)),
+                             "内置服务识别。")
+            self.assertEqual(len(started), 1)
 
 
 if __name__ == "__main__":

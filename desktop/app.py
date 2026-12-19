@@ -1,4 +1,4 @@
-"""Windows tray voice input: Lite client of a CapsWriter Server."""
+"""Windows tray voice input: Lite client; built-in Server loads the model."""
 from __future__ import annotations
 
 import ctypes
@@ -25,7 +25,7 @@ from learning import EditObserver, control_text, focused_control, replace_hotwor
 from legacy_hotwords import HotwordEngine, FILES as HOT_FILES, read_file, write_files, import_legacy
 from key_bindings import KeyBinding, parse_shortcut
 from record_store import save_record
-from model_store import APP_HOME
+from model_store import APP_HOME, install_original
 from preferences import load_settings, parse_mappings, save_settings, validate_settings
 from quicker_bridge import ACTION_ID, connect_quicker
 from ws_recognizer import WsRecognizer
@@ -103,6 +103,7 @@ class VoiceApp:
         self._synthetic = False
         self.focus_hwnd = 0
         self.audio_stream = None
+        self.downloading = False
         self.last_raw = ""
         self.last_text = ""
 
@@ -352,9 +353,32 @@ class VoiceApp:
         if new and new.strip() and old != new:
             self._offer_correction(old.strip(), new.strip())
 
+    def _download_model(self):
+        if self.downloading:
+            return
+        if not messagebox.askyesno("下载原版模型",
+                                   "将从本仓库 Release 下载原版约 1.18 GB 的模型包。"
+                                   "\n下载完成后解压并保存在本机，只需要下载一次；"
+                                   "内置 Server 会用它在本机启动 WebSocket 服务。"
+                                   "\n\n确定开始吗？", parent=self.window or self.root):
+            return
+        self.downloading = True
+
+        def worker():
+            try:
+                directory = install_original(self._set_status)
+                self._emit("installed", str(directory))
+            except Exception as exc:
+                logging.exception("Failed to install original models")
+                self._emit("error", f"模型安装失败：{exc}")
+            finally:
+                self.downloading = False
+
+        threading.Thread(target=worker, daemon=True, name="model-download").start()
+
     def _choose_model(self):
         directory = filedialog.askdirectory(
-            parent=self.window, title="选择模型文件夹（内含 start_server.exe，可留空）")
+            parent=self.window, title="选择模型文件夹（内含 paraformer-offline-zh，可留空）")
         if directory:
             self.option_vars["model_dir"].set(directory)
 
@@ -498,9 +522,9 @@ class VoiceApp:
             return field
 
         basic = page("Server 与启动")
-        ttk.Label(basic, text="本程序只做 Client，模型由 CapsWriter Server 加载。"
-                  "使用前配置 WebSocket 地址与模型文件夹位置（可为空）；"
-                  "连接失败时会自动在该文件夹内启动 start_server.exe 并等待连接。",
+        ttk.Label(basic, text="本程序只做 Client；只要有模型目录，连接失败时"
+                  "内置 Server 会自行用该模型在本机启动 WebSocket 服务（无需 start_server.exe）。"
+                  "使用前配置 WebSocket 地址与模型文件夹位置（可为空），没有模型可点下方下载。",
                   wraplength=690).pack(anchor="w", pady=(3, 13))
         self.status_var = tk.StringVar(value=self.status)
         ttk.Label(basic, textvariable=self.status_var, wraplength=690).pack(anchor="w", pady=(0, 14))
@@ -509,6 +533,8 @@ class VoiceApp:
         tool_row = ttk.Frame(basic)
         tool_row.pack(fill="x", pady=(3, 12))
         ttk.Button(tool_row, text="选择模型文件夹", command=self._choose_model).pack(side="left")
+        ttk.Button(tool_row, text="下载原版大模型", command=self._download_model).pack(
+            side="left", padx=(9, 0))
         self.autostart_var = tk.BooleanVar(value=self.settings["run_at_login"])
         ttk.Checkbutton(basic, text="Windows 登录时自动启动",
                         variable=self.autostart_var).pack(anchor="w", pady=6)
@@ -690,6 +716,13 @@ class VoiceApp:
                     self.status_var.set(value)
             elif kind == "ready":
                 self._open_microphone()
+            elif kind == "installed":
+                self.settings["model_dir"] = value
+                save_settings(self.settings)
+                self.model = WsRecognizer(self.settings["ws_url"], value)
+                if hasattr(self, "option_vars") and "model_dir" in self.option_vars:
+                    self.option_vars["model_dir"].set(value)
+                self._set_status("模型已下载，连接失败时内置 Server 将自动启动")
             elif kind == "recognized":
                 self._recognized(*value)
             elif kind == "settings":
