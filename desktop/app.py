@@ -29,6 +29,7 @@ from model_store import APP_HOME, MODEL_ROOT, install_original, is_ready, locate
 from preferences import load_settings, parse_mappings, save_settings, validate_settings
 from quicker_bridge import ACTION_ID, connect_quicker
 from recognizer import FullRecognizer
+from ws_recognizer import WsRecognizer
 
 APP_TITLE = "CapsWriter Lite"
 APP_VERSION = "0.3.2"
@@ -135,12 +136,18 @@ class VoiceApp:
             self.key_binding.bind(self.settings["shortcut"], self.settings["suppress"])
         except Exception as exc:
             self._emit("error", f"无法注册语音快捷键：{exc}")
-        existing = locate_model(self.settings.get("model_dir", ""))
+        if self.settings.get("recognize_mode") == "server":
+            self.model = WsRecognizer(self.settings["ws_url"])
+            self._set_status(f"Server 模式：连接 {self.settings['ws_url']}，不加载本地模型")
+            self._open_microphone()
+            existing = None
+        else:
+            existing = locate_model(self.settings.get("model_dir", ""))
         if existing:
             self.settings["model_dir"] = str(existing)
             save_settings(self.settings)
             self._begin_load(existing)
-        else:
+        elif self.settings.get("recognize_mode") != "server":
             self._emit("status", "尚未安装模型，请在设置中选择或下载原版大模型")
             self.root.after(450, self.show_settings)
 
@@ -471,7 +478,8 @@ class VoiceApp:
             new["run_at_login"] = self.autostart_var.get()
 
             for key in ("shortcut", "record_dir", "trailing_mode", "trash_punc",
-                        "ending_symbol", "client_addr", "server_addr"):
+                        "ending_symbol", "client_addr", "server_addr",
+                        "recognize_mode", "ws_url"):
                 new[key] = self.option_vars[key].get().strip()
             for key in ("hold_mode", "suppress", "restore_key", "paste", "save_audio",
                         "save_text", "format_num", "format_punc", "format_spell",
@@ -503,6 +511,18 @@ class VoiceApp:
             self.hotwords.refresh(new)
             save_settings(new)
             set_run_at_login(new["run_at_login"])
+            # Recognition mode switches immediately, no restart needed.
+            if new["recognize_mode"] == "server":
+                self.model = WsRecognizer(new["ws_url"])
+                self._open_microphone()
+                self._set_status(f"Server 模式已生效：{new['ws_url']}")
+            elif isinstance(self.model, WsRecognizer):
+                self.model = None
+                existing = locate_model(new.get("model_dir", ""))
+                if existing:
+                    self._begin_load(existing)
+                else:
+                    self._emit("status", "本地模式：尚未安装模型，请选择或下载原版大模型")
             needs_restart = new["num_threads"] != getattr(self, "loaded_threads", self.settings["num_threads"])
             info = "所有输入设置与热词已保存并生效。"
             if needs_restart:
@@ -720,9 +740,21 @@ class VoiceApp:
             f"{k} = {v}" for k, v in self.settings["quicker_actions"].items()))
 
         advanced = page("高级/旧版")
-        ttk.Label(advanced, text="这些参数延续旧版 config.py。听写分段对当前程序即时生效；"
+        ttk.Label(advanced, text="识别模式：local = 本进程加载本地大模型；"
+                  "server = 本程序只做 Client，音频发给单独启动的 CapsWriter Server"
+                  "（start_server.exe）识别，模型只在 Server 端加载一份，可与 "
+                  "loopback-scribe 等其他 Client 共用。保存后立即切换，无需重启。",
+                  wraplength=690).pack(anchor="w", pady=(3, 8))
+        line = ttk.Frame(advanced)
+        line.pack(fill="x", pady=4)
+        ttk.Label(line, text="识别模式", width=23).pack(side="left")
+        ttk.Combobox(line, state="readonly", values=("local", "server"),
+                     textvariable=self.option_vars["recognize_mode"],
+                     width=20).pack(side="left")
+        edit(advanced, "Server WebSocket 地址", "ws_url", width=40)
+        ttk.Label(advanced, text="以下参数延续旧版 config.py。听写分段对当前程序即时生效；"
                   "旧版客户端/服务端的网络地址与文件字幕转录参数由兼容配置读取，"
-                  "旧程序需重新启动才能更新。", wraplength=690).pack(anchor="w", pady=(3, 12))
+                  "旧程序需重新启动才能更新。", wraplength=690).pack(anchor="w", pady=(10, 12))
         edit(advanced, "模型计算线程数（重启生效）", "num_threads")
         edit(advanced, "麦克风分段长度（秒）", "mic_seg_duration")
         edit(advanced, "麦克风分段重叠（秒）", "mic_seg_overlap")
@@ -732,8 +764,8 @@ class VoiceApp:
         edit(advanced, "旧版客户端服务器端口", "client_port")
         edit(advanced, "旧版服务监听地址", "server_addr")
         edit(advanced, "旧版服务监听端口", "server_port")
-        ttk.Label(advanced, text="新托盘版直接调用本地大模型，无需部署 WebSocket 服务；"
-                  "“旧版”网络选项不会改变当前托盘程序的监听地址。",
+        ttk.Label(advanced, text="“旧版”网络选项不会改变当前托盘程序的监听地址；"
+                  "Server 模式请用上面的 WebSocket 地址填写完整连接地址。",
                   foreground="#555", wraplength=690).pack(anchor="w", pady=(14, 4))
 
         footer = ttk.Frame(win)

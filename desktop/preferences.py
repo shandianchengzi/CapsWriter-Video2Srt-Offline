@@ -37,6 +37,8 @@ DEFAULTS = {
     "heteronym": True,
     "tone": False,
     "legacy_dir": "",
+    "recognize_mode": "local",
+    "ws_url": "ws://127.0.0.1:6016",
     "client_addr": "127.0.0.1",
     "client_port": 6016,
     "server_addr": "0.0.0.0",
@@ -106,6 +108,10 @@ def validate_settings(value):
         length, overlap = value[prefix + "_seg_duration"], value[prefix + "_seg_overlap"]
         if not 5 <= length <= 120 or not 0 <= overlap <= min(10, length - 1):
             raise ValueError(prefix + " 分段长度/重叠时长超出支持范围")
+    if value["recognize_mode"] not in ("local", "server"):
+        raise ValueError("识别模式只能是 local 或 server")
+    if not value["ws_url"].strip().startswith(("ws://", "wss://")):
+        raise ValueError("WebSocket 地址须以 ws:// 或 wss:// 开头")
     for key in ("client_port", "server_port"):
         if not 1 <= value[key] <= 65535:
             raise ValueError(key + " 端口必须在 1–65535")
