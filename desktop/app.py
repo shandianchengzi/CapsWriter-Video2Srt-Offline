@@ -29,9 +29,10 @@ from model_store import APP_HOME, install_original
 from preferences import load_settings, parse_mappings, save_settings, validate_settings
 from quicker_bridge import ACTION_ID, connect_quicker
 from ws_recognizer import WsRecognizer
+from file_transcribe import is_audio_file, transcribe_file
 
 APP_TITLE = "CapsWriter Lite"
-APP_VERSION = "0.3.2"
+APP_VERSION = "0.3.4"
 
 
 def register_single_instance():
@@ -120,6 +121,8 @@ class VoiceApp:
                              lambda icon, item: self.events.put(("toggle", None))),
             pystray.MenuItem("纠正上次识别",
                              lambda icon, item: self.events.put(("manual", None))),
+            pystray.MenuItem("转写音频文件（m4a 等）…",
+                             lambda icon, item: self.events.put(("transcribe_files", None))),
             pystray.MenuItem("检查软件更新",
                              lambda icon, item: self.events.put(("update", None))),
             pystray.MenuItem("打开日志",
@@ -729,6 +732,10 @@ class VoiceApp:
                 self.show_settings()
             elif kind == "manual":
                 self._manual_correction()
+            elif kind == "transcribe_files":
+                self._pick_and_transcribe()
+            elif kind == "transcribe_paths":
+                self._transcribe_paths(value)
             elif kind == "update":
                 self._check_updates()
             elif kind == "toggle":
@@ -746,6 +753,30 @@ class VoiceApp:
                 self.quit()
                 return
         self.root.after(120, self._pump)
+
+    def _pick_and_transcribe(self):
+        paths = filedialog.askopenfilenames(
+            title="选择要转写的音频文件",
+            filetypes=[("音频文件", "*.m4a *.mp3 *.wav *.flac *.ogg *.opus *.aac *.wma"),
+                       ("所有文件", "*.*")],
+            parent=self.window or self.root)
+        if paths:
+            self._transcribe_paths(list(paths))
+
+    def _transcribe_paths(self, paths):
+        def work():
+            outputs = []
+            for raw in paths:
+                try:
+                    outputs.append(str(transcribe_file(
+                        raw, self.model, self.settings,
+                        progress=self._set_status)))
+                except Exception as exc:
+                    self._emit("error", f"转写失败：{Path(raw).name}：{exc}")
+            if outputs:
+                self._set_status("转写完成")
+                self._emit("info", "转写完成，已生成：\n" + "\n".join(outputs))
+        threading.Thread(target=work, daemon=True, name="file-transcribe").start()
 
     def quit(self):
         self.running = False
@@ -779,6 +810,9 @@ def main():
                                          APP_TITLE, 0x40)
         return
     app = VoiceApp()
+    dropped = [arg for arg in sys.argv[1:] if is_audio_file(arg)]
+    if dropped:  # audio files dragged onto the exe / shortcut
+        app.events.put(("transcribe_paths", dropped))
     app.run()
 
 

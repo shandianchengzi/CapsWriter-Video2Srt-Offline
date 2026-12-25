@@ -1,6 +1,6 @@
 {
   "name": "capswriter-lite",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Windows tray dictation using original CapsWriter offline models",
   "author": "shandianchengzi",
   "license": "MIT",
