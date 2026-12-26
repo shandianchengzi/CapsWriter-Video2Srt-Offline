@@ -57,3 +57,12 @@ class DesktopSettingsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ParseMappingsLiteralNewlineTest(unittest.TestCase):
+    def test_literal_backslash_n_separator_recovered(self):
+        from preferences import parse_mappings
+        self.assertEqual(
+            parse_mappings(r"镇 = zhan\n警示厅 = k"),
+            {"镇": "zhan", "警示厅": "k"},
+        )

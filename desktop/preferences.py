@@ -79,6 +79,7 @@ def save_settings(settings):
 
 def parse_mappings(content, delimiter="="):
     mapping = {}
+    content = content.replace("\\n", "\n")  # 兼容旧版误存的字面量分隔符
     for lineno, raw in enumerate(content.splitlines(), start=1):
         line = raw.strip()
         if not line or line.startswith("#"):

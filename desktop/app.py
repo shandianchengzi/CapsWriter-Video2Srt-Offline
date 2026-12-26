@@ -32,7 +32,7 @@ from ws_recognizer import WsRecognizer
 from file_transcribe import is_audio_file, transcribe_file
 
 APP_TITLE = "CapsWriter Lite"
-APP_VERSION = "0.3.4"
+APP_VERSION = "0.3.5"
 
 
 def register_single_instance():
@@ -327,7 +327,7 @@ class VoiceApp:
             save_settings(self.settings)
             if hasattr(self, "hotword_text") and self.hotword_text.winfo_exists():
                 self.hotword_text.delete("1.0", "end")
-                self.hotword_text.insert("1.0", "\\n".join(f"{k} = {v}" for k,v in self.settings["hotwords"].items()))
+                self.hotword_text.insert("1.0", "\n".join(f"{k} = {v}" for k,v in self.settings["hotwords"].items()))
             self._set_status(f"已记住热词：{old} → {new}")
 
     def _check_updates(self):
@@ -389,7 +389,7 @@ class VoiceApp:
         directory = filedialog.askdirectory(parent=self.window, title="选择旧版 CapsWriter 程序根目录（有 hot-zh.txt 等）")
         if not directory:
             return
-        if not messagebox.askyesno("导入旧热词", "从所选目录合并旧词库，不覆盖已存在的规则。\\n\\n编辑框中未保存的改动将被刷新，是否继续？", parent=self.window):
+        if not messagebox.askyesno("导入旧热词", "从所选目录合并旧词库，不覆盖已存在的规则。\n\n编辑框中未保存的改动将被刷新，是否继续？", parent=self.window):
             return
         try:
             counts = import_legacy(directory)
@@ -438,7 +438,7 @@ class VoiceApp:
                 new[key] = int(self.option_vars[key].get())
             new["threshold"] = float(self.option_vars["threshold"].get())
             validate_settings(new)
-            if any("\\n" in new[key] or "\\r" in new[key] for key in ("record_dir", "shortcut")):
+            if any("\n" in new[key] or "\r" in new[key] for key in ("record_dir", "shortcut")):
                 raise ValueError("路径和快捷键不可包含换行符")
             for name, widget in self.dict_texts.items():
                 if len(widget.get("1.0", "end")) > 1_000_000:
@@ -586,7 +586,7 @@ class VoiceApp:
         ttk.Button(record, text="打开保存目录", command=lambda: os.startfile(str(
             Path(self.record_dir_var.get()).expanduser()))).pack(anchor="w", pady=7)
         ttk.Label(record, text="仅保存明确勾选的类型。即使取消两种保存，模型和词库仍存在本地。"
-                  "\\n本地日志不再写入具体识别句子；Quicker 凭证仅存入用户配置文件。",
+                  "\n本地日志不再写入具体识别句子；Quicker 凭证仅存入用户配置文件。",
                   foreground="#555", wraplength=690).pack(anchor="w", pady=12)
 
         formatting = page("文本格式")
@@ -644,7 +644,7 @@ class VoiceApp:
             row=0, column=0, sticky="w", pady=5)
         self.hotword_text = tk.Text(tab, undo=True, wrap="none", height=14)
         self.hotword_text.grid(row=1, column=0, sticky="nsew")
-        self.hotword_text.insert("1.0", "\\n".join(
+        self.hotword_text.insert("1.0", "\n".join(
             f"{k} = {v}" for k, v in self.settings["hotwords"].items()))
         ttk.Label(hotwords, text="编辑完成后点击窗口右下角“保存设置”，无需重新加载大模型。",
                   foreground="#555").pack(anchor="w", pady=5)
@@ -673,7 +673,7 @@ class VoiceApp:
             row=5, column=0, columnspan=2, sticky="w", pady=(12, 3))
         self.quicker_text = tk.Text(quicker, undo=True, wrap="none", height=12)
         self.quicker_text.grid(row=6, column=0, columnspan=2, sticky="nsew")
-        self.quicker_text.insert("1.0", "\\n".join(
+        self.quicker_text.insert("1.0", "\n".join(
             f"{k} = {v}" for k, v in self.settings["quicker_actions"].items()))
 
         advanced = page("高级/旧版")
